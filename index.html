@@ -1,0 +1,745 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Martinolas Tactical Strike</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#10151c;color:white;font-family:Arial}
+canvas{display:block}
+#menu,#pause,#result,#shop{
+ position:fixed;inset:0;z-index:10;background:#090e18ed;
+ display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center
+}
+h1{font-size:48px;letter-spacing:4px}
+h1 span{color:#e5a13b}
+button{
+ background:#dc942d;border:0;padding:14px 28px;margin:7px;
+ font-size:16px;font-weight:bold;cursor:pointer;border-radius:3px
+}
+button:hover{background:#ffc05b}
+.blue{background:#287eb7;color:white}
+#hud{display:none;position:fixed;inset:0;pointer-events:none}
+#top{
+ height:65px;background:#101722e8;display:flex;align-items:center;
+ justify-content:center;gap:40px;font-weight:bold
+}
+.red{color:#ff6969}.blueText{color:#69bdff}
+#timer{font-size:26px}
+#objective{
+ position:absolute;top:78px;left:50%;transform:translateX(-50%);
+ background:#101722dd;padding:12px 20px;text-align:center
+}
+#crosshair{
+ position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+ font-size:25px;text-shadow:0 0 5px black
+}
+#bottom{
+ position:absolute;bottom:0;width:100%;height:90px;
+ display:flex;justify-content:space-between;align-items:end;
+ padding:15px 25px;background:linear-gradient(transparent,#070a10ed)
+}
+#hp{font-size:23px;color:#76e5a0}
+#ammo{font-size:23px;color:#ffca72}
+#weaponName{color:#b4c3d5;font-size:13px;margin-top:5px}
+#money{color:#7ee5a0;font-weight:bold}
+#stats{
+ position:absolute;left:15px;bottom:110px;
+ background:#111a25dd;padding:12px;font-size:12px;line-height:1.6
+}
+#feed{position:absolute;right:15px;top:85px;text-align:right;font-size:12px}
+#help{
+ position:absolute;right:15px;bottom:110px;
+ background:#111a25dd;padding:12px;font-size:12px;line-height:1.8
+}
+#progress{width:180px;height:7px;background:#444;margin-top:7px}
+#bar{height:100%;background:#e5a13b;width:0}
+#shop{display:none;z-index:15}
+#shopContent{display:flex;flex-wrap:wrap;justify-content:center;max-width:650px}
+#shop p{color:#aaa}
+</style>
+</head>
+<body>
+
+<div id="menu">
+ <h1>MARTINOLAS <span>TACTICAL STRIKE</span></h1>
+ <h3>COMPETITIVE 5 VS 5</h3>
+ <p>Selecciona tu equipo</p>
+ <button onclick="start('T')">TERRORISTAS</button>
+ <button class="blue" onclick="start('CT')">ANTITERRORISTAS</button>
+ <p style="color:#8291a3">Juego original inspirado en los shooters tácticos</p>
+</div>
+
+<div id="hud">
+ <div id="top">
+  <span class="red">TERRORISTAS <b id="scoreT">0</b></span>
+  <span id="timer">01:55</span>
+  <span class="blueText"><b id="scoreCT">0</b> ANTITERRORISTAS</span>
+ </div>
+ <div id="objective">ELIMINA AL EQUIPO ENEMIGO</div>
+ <div id="crosshair">+</div>
+ <div id="feed"></div>
+ <div id="stats">
+  <b>MARCADOR</b><div id="players"></div>
+ </div>
+ <div id="help">
+  WASD: Moverse<br>
+  Ratón: Apuntar<br>
+  Clic: Disparar<br>
+  R: Recargar<br>
+  1-5: Cambiar arma<br>
+  B: Comprar<br>
+  E: Objetivo<br>
+  Shift: Correr<br>
+  ESC: Pausa
+ </div>
+ <div id="bottom">
+  <div>
+   <div id="hp">100 HP</div>
+   <div id="money">$800</div>
+   <div id="weaponName">AK-47</div>
+  </div>
+  <div id="ammo">30 / 90</div>
+ </div>
+</div>
+
+<div id="pause" style="display:none">
+ <h1>PAUSA</h1>
+ <button onclick="resume()">CONTINUAR</button>
+ <button onclick="location.reload()">SALIR</button>
+</div>
+
+<div id="result" style="display:none">
+ <h1 id="resultTitle">VICTORIA</h1>
+ <p id="resultInfo"></p>
+ <button onclick="nextRound()">SIGUIENTE RONDA</button>
+ <button onclick="location.reload()">MENÚ PRINCIPAL</button>
+</div>
+
+<div id="shop" style="display:none">
+ <h1>TIENDA DE ARMAS</h1>
+ <p>Selecciona un arma. Pulsa B o ESC para cerrar.</p>
+ <div id="shopContent"></div>
+ <p id="shopMoney"></p>
+</div>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js';
+
+const $=id=>document.getElementById(id);
+
+let scene,camera,renderer,clock;
+let player,bots=[],keys={};
+let team='T',round=1,scoreT=0,scoreCT=0;
+let money=800,health=100,ammo=30,reserve=90;
+let currentWeapon='AK-47';
+let weapons={
+ 'AK-47':{price:0,damage:35,ammo:30,reserve:90,rate:.19},
+ 'M4A1-S':{price:2900,damage:30,ammo:25,reserve:75,rate:.16},
+ 'AWP':{price:4750,damage:100,ammo:5,reserve:30,rate:1.2},
+ 'Glock':{price:0,damage:20,ammo:20,reserve:100,rate:.25},
+ 'Desert Eagle':{price:700,damage:55,ammo:7,reserve:35,rate:.45}
+};
+let timeLeft=115,planted=false,bombTime=0;
+let planting=false,defusing=false,actionTime=0;
+let ended=false,paused=false,locked=false,reloading=false;
+let cooldown=0,bombMesh,weaponGroup,siteA,siteB;
+let kills=0,feed=[];
+let raycaster=new THREE.Raycaster();
+let colliders=[];
+
+function mat(c){return new THREE.MeshStandardMaterial({color:c,roughness:.85})}
+
+function box(x,y,z,sx,sy,sz,color){
+ let m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),mat(color));
+ m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;
+ scene.add(m);colliders.push(m);return m;
+}
+
+function start(t){
+ team=t;
+ $('menu').style.display='none';
+ $('hud').style.display='block';
+ init();
+}
+
+function init(){
+ scene=new THREE.Scene();
+ scene.background=new THREE.Color(0x9caab5);
+ scene.fog=new THREE.Fog(0x9caab5,45,110);
+
+ camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,150);
+ camera.rotation.order='YXZ';
+
+ renderer=new THREE.WebGLRenderer({antialias:true});
+ renderer.setSize(innerWidth,innerHeight);
+ renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+ renderer.shadowMap.enabled=true;
+ document.body.appendChild(renderer.domElement);
+ clock=new THREE.Clock();
+
+ scene.add(new THREE.HemisphereLight(0xdce9ff,0x53504a,2));
+ let sun=new THREE.DirectionalLight(0xffe6c1,2.4);
+ sun.position.set(-20,35,20);
+ sun.castShadow=true;
+ sun.shadow.mapSize.set(2048,2048);
+ scene.add(sun);
+
+ buildMap();
+ createPlayer();
+ createWeapon();
+ createBomb();
+ spawnTeams();
+ createShop();
+
+ document.addEventListener('keydown',e=>{
+  keys[e.code]=true;
+  if(e.code==='Escape'){
+   if($('shop').style.display==='flex')closeShop();
+   else togglePause();
+  }
+  if(e.code==='KeyR')reload();
+  if(e.code==='KeyE')beginAction();
+  if(e.code==='KeyB'&&!paused&&!ended)openShop();
+  if(e.code.startsWith('Digit')){
+   let n=Number(e.code.slice(5));
+   let names=Object.keys(weapons);
+   if(names[n-1])selectWeapon(names[n-1]);
+  }
+ });
+ document.addEventListener('keyup',e=>{
+  keys[e.code]=false;
+  if(e.code==='KeyE')cancelAction();
+ });
+ document.addEventListener('mousemove',mouseMove);
+ document.addEventListener('mousedown',e=>{
+  if(e.button===0&&locked&&!paused&&!ended)shoot();
+ });
+ renderer.domElement.addEventListener('click',()=>{
+  if(!paused&&!ended&&$('shop').style.display!=='flex')
+   renderer.domElement.requestPointerLock();
+ });
+ document.addEventListener('pointerlockchange',()=>{
+  locked=document.pointerLockElement===renderer.domElement;
+ });
+ window.addEventListener('resize',resize);
+ renderer.setAnimationLoop(update);
+}
+
+function buildMap(){
+ box(0,-.5,0,50,1,50,0x777e7a);
+
+ // Muros
+ box(0,3,-25,50,6,1,0xaaa18d);
+ box(0,3,25,50,6,1,0xaaa18d);
+ box(-25,3,0,1,6,50,0xaaa18d);
+ box(25,3,0,1,6,50,0xaaa18d);
+
+ // Edificios del mapa
+ box(-13,2,-10,13,4,9,0xc0ad8e);
+ box(12,2,11,12,4,9,0xbba98d);
+ box(0,2,-18,10,4,5,0x9c9b8e);
+ box(-19,2,8,5,4,12,0xb5a68c);
+ box(19,2,-7,5,4,12,0xb5a68c);
+
+ // Pasillos y coberturas
+ const covers=[
+ [-7,5],[7,-5],[0,9],[10,14],[-12,-14],
+ [14,0],[-15,15],[0,-5],[5,15],[-5,-15],
+ [11,-15],[-10,16],[15,8],[-17,-12]
+ ];
+ for(const [x,z] of covers){
+  box(x,.8,z,2.8,1.6,2.8,0x927c59);
+ }
+
+ // Barriles decorativos
+ for(let i=0;i<12;i++){
+  let x=(Math.random()-.5)*38;
+  let z=(Math.random()-.5)*38;
+  if(Math.abs(x)<6&&Math.abs(z)<6)continue;
+  let m=new THREE.Mesh(
+   new THREE.CylinderGeometry(.55,.55,1.5,12),mat(0x777d70)
+  );
+  m.position.set(x,.75,z);
+  m.castShadow=true;
+  scene.add(m);colliders.push(m);
+ }
+
+ siteA=new THREE.Mesh(
+  new THREE.CylinderGeometry(3,3,.08,32),
+  new THREE.MeshBasicMaterial({color:0xe9a332,transparent:true,opacity:.35})
+ );
+ siteA.position.set(17,.06,-17);scene.add(siteA);
+
+ siteB=new THREE.Mesh(
+  new THREE.CylinderGeometry(3,3,.08,32),
+  new THREE.MeshBasicMaterial({color:0x3e9ee9,transparent:true,opacity:.35})
+ );
+ siteB.position.set(-17,.06,17);scene.add(siteB);
+}
+
+function createPlayer(){
+ player={alive:true,kills:0};
+ camera.position.set(team==='T'?-18:18,1.7,team==='T'?18:-18);
+ camera.rotation.set(0,0,0);
+}
+
+function createWeapon(){
+ weaponGroup=new THREE.Group();
+
+ let body=new THREE.Mesh(
+  new THREE.BoxGeometry(.2,.2,.75),mat(0x303b43)
+ );
+ body.position.set(.35,-.28,-.65);
+ weaponGroup.add(body);
+
+ let barrel=new THREE.Mesh(
+  new THREE.CylinderGeometry(.035,.035,.55,12),mat(0x161b20)
+ );
+ barrel.rotation.x=Math.PI/2;
+ barrel.position.set(.35,-.23,-1.05);
+ weaponGroup.add(barrel);
+
+ let stock=new THREE.Mesh(
+  new THREE.BoxGeometry(.16,.18,.3),mat(0x654c34)
+ );
+ stock.position.set(.35,-.3,-.25);
+ weaponGroup.add(stock);
+
+ let grip=new THREE.Mesh(
+  new THREE.BoxGeometry(.13,.25,.18),mat(0x25282b)
+ );
+ grip.position.set(.35,-.46,-.48);
+ weaponGroup.add(grip);
+
+ camera.add(weaponGroup);
+ scene.add(camera);
+}
+
+function createBomb(){
+ bombMesh=new THREE.Mesh(
+  new THREE.BoxGeometry(.5,.3,.4),mat(0xb83c32)
+ );
+ bombMesh.visible=false;
+ scene.add(bombMesh);
+}
+
+function makeBot(t,i){
+ let group=new THREE.Group();
+ let body=new THREE.Mesh(
+  new THREE.BoxGeometry(.7,1,.42),
+  mat(t==='T'?0x9f4b39:0x3477a6)
+ );
+ body.position.y=1;group.add(body);
+
+ let head=new THREE.Mesh(
+  new THREE.SphereGeometry(.26,12,12),mat(0xc69b78)
+ );
+ head.position.y=1.68;group.add(head);
+
+ let legs=new THREE.Mesh(
+  new THREE.BoxGeometry(.55,.65,.38),mat(0x30343a)
+ );
+ legs.position.y=.35;group.add(legs);
+
+ let bot={
+  name:(t==='T'?'T-':'CT-')+(i+1),
+  team:t,group,alive:true,hp:100,kills:0,
+  speed:2.1+Math.random()*.7,
+  cooldown:1+Math.random()*2,
+  strafe:Math.random()>.5?1:-1
+ };
+ scene.add(group);
+ return bot;
+}
+
+function spawnTeams(){
+ bots=[];
+ player.alive=true;health=100;
+ camera.position.set(team==='T'?-18:18,1.7,team==='T'?18:-18);
+
+ for(let i=0;i<4;i++){
+  let b=makeBot(team,i);
+  b.group.position.set(
+   camera.position.x+(Math.random()-.5)*8,0,
+   camera.position.z+(Math.random()-.5)*8
+  );
+  bots.push(b);
+ }
+
+ let enemy=team==='T'?'CT':'T';
+ for(let i=0;i<5;i++){
+  let b=makeBot(enemy,i);
+  b.group.position.set(
+   enemy==='T'?-17+Math.random()*6:17-Math.random()*6,
+   0,enemy==='T'?17-Math.random()*6:-17+Math.random()*6
+  );
+  bots.push(b);
+ }
+}
+
+function selectWeapon(name){
+ let w=weapons[name];
+ if(!w)return;
+ currentWeapon=name;
+ ammo=w.ammo;
+ reserve=w.reserve;
+ reloading=false;
+ updateHUD();
+ createWeapon();
+}
+
+function createShop(){
+ $('shopContent').innerHTML=Object.entries(weapons).map(([name,w])=>
+  `<button onclick="buyWeapon('${name}')">${name}<br><small>$${w.price}</small></button>`
+ ).join('');
+}
+
+function openShop(){
+ if(!player.alive||ended)return;
+ paused=true;
+ document.exitPointerLock();
+ $('shop').style.display='flex';
+ $('shopMoney').textContent='Dinero: $'+money;
+}
+
+function closeShop(){
+ $('shop').style.display='none';
+ paused=false;
+ renderer.domElement.requestPointerLock();
+}
+
+window.buyWeapon=function(name){
+ let w=weapons[name];
+ if(money<w.price){
+  $('shopMoney').textContent='¡No tienes suficiente dinero!';
+  return;
+ }
+ money-=w.price;
+ selectWeapon(name);
+ $('shopMoney').textContent='Compraste '+name+' · $'+money;
+};
+
+function mouseMove(e){
+ if(!locked||paused||ended)return;
+ camera.rotation.y-=e.movementX*.002;
+ camera.rotation.x-=e.movementY*.002;
+ camera.rotation.x=THREE.MathUtils.clamp(camera.rotation.x,-1.45,1.45);
+}
+
+function shoot(){
+ if(!player.alive||reloading||ammo<=0||cooldown>0)return;
+ ammo--;
+ cooldown=weapons[currentWeapon].rate;
+
+ weaponGroup.position.z=.1;
+ setTimeout(()=>{if(weaponGroup)weaponGroup.position.z=0},70);
+
+ raycaster.setFromCamera(new THREE.Vector2(0,0),camera);
+ let best=null,dist=Infinity;
+
+ for(let b of bots){
+  if(!b.alive||b.team===team)continue;
+  let target=b.group.position.clone();
+  target.y+=1;
+  let d=target.distanceTo(camera.position);
+  let dot=target.sub(camera.position).normalize().dot(raycaster.ray.direction);
+  if(dot>.993&&d<dist){best=b;dist=d}
+ }
+
+ if(best&&dist<55){
+  best.hp-=weapons[currentWeapon].damage;
+  if(best.hp<=0)killBot(best,player);
+  addFeed('TÚ',best.name);
+ }
+ updateHUD();
+}
+
+function killBot(b,killer){
+ if(!b.alive)return;
+ b.alive=false;
+ scene.remove(b.group);
+ killer.kills=(killer.kills||0)+1;
+ kills++;
+ money+=300;
+ checkRound();
+}
+
+function killPlayer(){
+ if(!player.alive)return;
+ player.alive=false;
+ health=0;
+ $('objective').textContent='HAS SIDO ELIMINADO · ESPERANDO SIGUIENTE RONDA';
+ checkRound();
+}
+
+function reload(){
+ if(reloading||!player.alive||ammo===weapons[currentWeapon].ammo||reserve<=0)return;
+ reloading=true;
+ let name=currentWeapon;
+ $('ammo').textContent='RECARGANDO...';
+ setTimeout(()=>{
+  if(!weapons[name])return;
+  let needed=weapons[name].ammo-ammo;
+  let amount=Math.min(needed,reserve);
+  ammo+=amount;reserve-=amount;
+  reloading=false;updateHUD();
+ },1300);
+}
+
+function botAI(dt){
+ for(let b of bots){
+  if(!b.alive)continue;
+  b.cooldown-=dt;
+
+  let enemies=bots.filter(x=>x.alive&&x.team!==b.team);
+  let target=null,dist=Infinity;
+
+  for(let e of enemies){
+   let d=e.group.position.distanceTo(b.group.position);
+   if(d<dist){dist=d;target=e}
+  }
+
+  let playerEnemy=b.team!==team&&player.alive;
+  if(playerEnemy){
+   let d=b.group.position.distanceTo(camera.position);
+   if(d<dist){target='player';dist=d}
+  }
+
+  if(!target)continue;
+
+  let pos=target==='player'?camera.position:target.group.position;
+  let direction=new THREE.Vector3(
+   pos.x-b.group.position.x,0,pos.z-b.group.position.z
+  );
+
+  b.group.rotation.y=Math.atan2(direction.x,direction.z);
+
+  if(dist>7){
+   direction.normalize();
+   b.group.position.addScaledVector(direction,b.speed*dt);
+  }else if(b.cooldown<=0){
+   b.cooldown=1.4+Math.random();
+   if(target==='player'){
+    health-=5;
+    if(health<=0)killPlayer();
+   }else{
+    target.hp-=10;
+    if(target.hp<=0)killBot(target,b);
+   }
+  }
+
+  b.group.position.x=THREE.MathUtils.clamp(b.group.position.x,-22,22);
+  b.group.position.z=THREE.MathUtils.clamp(b.group.position.z,-22,22);
+ }
+}
+
+function movePlayer(dt){
+ if(!player.alive)return;
+ let speed=keys.ShiftLeft?8:5;
+ let forward=new THREE.Vector3(
+  -Math.sin(camera.rotation.y),0,-Math.cos(camera.rotation.y)
+ );
+ let right=new THREE.Vector3(
+  Math.cos(camera.rotation.y),0,-Math.sin(camera.rotation.y)
+ );
+ let direction=new THREE.Vector3();
+
+ if(keys.KeyW)direction.add(forward);
+ if(keys.KeyS)direction.sub(forward);
+ if(keys.KeyD)direction.add(right);
+ if(keys.KeyA)direction.sub(right);
+
+ if(direction.lengthSq()>0){
+  direction.normalize().multiplyScalar(speed*dt);
+  let next=camera.position.clone().add(direction);
+  if(Math.abs(next.x)<23&&Math.abs(next.z)<23){
+   camera.position.x=next.x;
+   camera.position.z=next.z;
+  }
+ }
+}
+
+function beginAction(){
+ if(!player.alive||ended)return;
+ let p=camera.position;
+
+ if(team==='T'&&!planted&&
+  Math.hypot(p.x-17,p.z+17)<4){
+  planting=true;actionTime=0;
+ }else if(team==='T'&&!planted&&
+  Math.hypot(p.x+17,p.z-17)<4){
+  planting=true;actionTime=0;
+ }else if(team==='CT'&&planted&&
+  Math.hypot(p.x-bombMesh.position.x,p.z-bombMesh.position.z)<4){
+  defusing=true;actionTime=0;
+ }
+}
+
+function cancelAction(){
+ planting=false;defusing=false;
+}
+
+function updateAction(dt){
+ if(planting){
+  actionTime+=dt;
+  if(actionTime>=3){
+   planting=false;planted=true;bombTime=40;
+   bombMesh.visible=true;
+   bombMesh.position.set(
+    camera.position.x<0?-17:17,.4,
+    camera.position.z>0?17:-17
+   );
+   $('objective').textContent='¡BOMBA PLANTADA!';
+   addFeed('TERRORISTAS','BOMBA PLANTADA');
+  }
+ }
+ if(defusing){
+  actionTime+=dt;
+  if(actionTime>=5){
+   defusing=false;planted=false;
+   bombMesh.visible=false;
+   finish('CT','BOMBA DESACTIVADA');
+  }
+ }
+ if(planting||defusing){
+  $('objective').innerHTML=
+   (planting?'PLANTANDO BOMBA':'DESACTIVANDO BOMBA')+
+   '<div id="progress"><div id="bar"></div></div>';
+  $('bar').style.width=Math.min(100,actionTime/(planting?3:5)*100)+'%';
+ }
+}
+
+function alive(t){
+ return bots.filter(b=>b.alive&&b.team===t).length+
+  (player.alive&&team===t?1:0);
+}
+
+function checkRound(){
+ if(ended)return;
+ if(alive('T')===0)finish('CT','EQUIPO ELIMINADO');
+ else if(alive('CT')===0)finish('T','EQUIPO ELIMINADO');
+}
+
+function finish(winner,reason){
+ if(ended)return;
+ ended=true;
+ if(winner==='T')scoreT++;
+ else scoreCT++;
+ money+=winner===team?3250:1900;
+ $('resultTitle').textContent=winner===team?'¡VICTORIA!':'DERROTA';
+ $('resultInfo').textContent=reason+' · RONDA '+round;
+ $('result').style.display='flex';
+ $('scoreT').textContent=scoreT;
+ $('scoreCT').textContent=scoreCT;
+ document.exitPointerLock();
+}
+
+function nextRound(){
+ round++;
+ timeLeft=115;
+ planted=false;planting=false;defusing=false;
+ bombTime=0;actionTime=0;ended=false;
+ ammo=weapons[currentWeapon].ammo;
+ reserve=weapons[currentWeapon].reserve;
+ health=100;kills=0;
+ bots.forEach(b=>scene.remove(b.group));
+ bombMesh.visible=false;
+ $('result').style.display='none';
+ $('objective').textContent='NUEVA RONDA';
+ spawnTeams();
+ updateHUD();
+}
+
+function addFeed(a,b){
+ feed.unshift(a+' → '+b);
+ feed=feed.slice(0,5);
+ $('feed').innerHTML=feed.join('<br>');
+}
+
+function updateHUD(){
+ $('hp').textContent=Math.max(0,health)+' HP';
+ $('ammo').textContent=ammo+' / '+reserve;
+ $('money').textContent='$'+money;
+ $('weaponName').textContent=currentWeapon;
+ $('scoreT').textContent=scoreT;
+ $('scoreCT').textContent=scoreCT;
+
+ let rows=[{name:'TÚ',kills:kills,team:team}];
+ bots.forEach(b=>rows.push({name:b.name,kills:b.kills,team:b.team}));
+ $('players').innerHTML=rows.map(b=>
+  `<span style="color:${b.team==='T'?'#ff7777':'#69bdff'}">${b.name}</span> : ${b.kills}`
+ ).join('<br>');
+}
+
+function togglePause(){
+ if(ended||$('shop').style.display==='flex')return;
+ paused=!paused;
+ $('pause').style.display=paused?'flex':'none';
+ if(paused)document.exitPointerLock();
+ else renderer.domElement.requestPointerLock();
+}
+
+function resume(){
+ paused=false;
+ $('pause').style.display='none';
+ renderer.domElement.requestPointerLock();
+}
+
+function resize(){
+ if(!camera)return;
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+}
+
+function update(){
+ if(!scene)return;
+ let dt=Math.min(clock.getDelta(),.05);
+
+ if(paused||ended||$('shop').style.display==='flex'){
+  renderer.render(scene,camera);
+  return;
+ }
+
+ cooldown=Math.max(0,cooldown-dt);
+ movePlayer(dt);
+ botAI(dt);
+ updateAction(dt);
+
+ timeLeft-=dt;
+ if(timeLeft<=0){
+  timeLeft=0;
+  if(planted)finish('T','BOMBA ACTIVA');
+  else finish('CT','TIEMPO AGOTADO');
+ }
+
+ if(planted){
+  bombTime-=dt;
+  bombMesh.rotation.y+=dt*2;
+  if(bombTime<=0)finish('T','BOMBA EXPLOTADA');
+ }
+
+ let m=Math.floor(timeLeft/60);
+ let s=Math.floor(timeLeft%60);
+ $('timer').textContent=
+  String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
+
+ if(planting||defusing){
+  // La barra de progreso se actualiza en updateAction.
+ }else if(planted){
+  $('objective').textContent='BOMBA PLANTADA · '+Math.ceil(bombTime)+'s';
+ }else if(team==='T'){
+  $('objective').textContent='PLANTA LA BOMBA EN A O B (E)';
+ }else{
+  $('objective').textContent='ELIMINA A LOS TERRORISTAS';
+ }
+
+ updateHUD();
+ renderer.render(scene,camera);
+}
+</script>
+</body>
+</html>
